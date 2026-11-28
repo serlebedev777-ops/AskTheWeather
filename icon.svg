@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fb9e6"/>
+      <stop offset="1" stop-color="#a9e0f5"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d86b8"/>
+      <stop offset="1" stop-color="#0c4a78"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+  <rect y="362" width="512" height="150" fill="url(#sea)"/>
+  <g transform="translate(256 256) scale(.86) translate(-256 -256)">
+    <!-- солнце -->
+    <g stroke="#ffc928" stroke-width="11" stroke-linecap="round">
+      <path d="M130 52V70M130 190V208M52 130H70M190 130H208M75 75L88 88M172 172L185 185M185 75L172 88M88 172L75 185"/>
+    </g>
+    <circle cx="130" cy="130" r="42" fill="#ffd93d"/>
+    <!-- тучка -->
+    <g fill="#ffffff">
+      <circle cx="338" cy="132" r="26"/><circle cx="372" cy="114" r="34"/><circle cx="408" cy="134" r="26"/>
+      <rect x="318" y="132" width="116" height="30" rx="15"/>
+    </g>
+    <!-- ветер -->
+    <g fill="none" stroke="#ffffff" stroke-width="10" stroke-linecap="round" opacity=".9">
+      <path d="M36 246H108A15 15 0 1 0 93 231"/>
+      <path d="M52 290H128"/>
+    </g>
+    <!-- парусник -->
+    <path d="M144 332H366L336 384H180Z" fill="#e4572e"/>
+    <path d="M152 346H358" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+    <path d="M258 168V332" stroke="#5a3418" stroke-width="9" stroke-linecap="round"/>
+    <path d="M268 184Q362 250 346 322H268Z" fill="#ffffff"/>
+    <path d="M248 204Q196 258 172 322H248Z" fill="#fff0cf"/>
+    <path d="M258 168L296 181L258 194Z" fill="#e4572e"/>
+    <!-- волны -->
+    <path d="M-20 392Q22 366 64 392T148 392T232 392T316 392T400 392T484 392T568 392" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" opacity=".75"/>
+    <path d="M-40 430Q2 408 44 430T128 430T212 430T296 430T380 430T464 430T548 430" fill="none" stroke="#7fd0f0" stroke-width="8" stroke-linecap="round" opacity=".55"/>
+  </g>
+</svg>

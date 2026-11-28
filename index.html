@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прогноз ветра</title>
+<!-- Ярлык и значок: меняются файлами icon-*.png / apple-touch-icon.png и manifest.webmanifest -->
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b6f8f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ветер">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>try{var th=localStorage.getItem("wind.theme");if(th==="dark"||th==="light")document.documentElement.dataset.theme=th}catch(e){}</script>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.23.0/dist/maplibre-gl.css">
+<style>
+  /* Палитра: морская, холодная; ветер окрашен по шкале узлов, как на картах прогнозов */
+  :root {
+    --bg: #f2f6f8; --panel: #ffffff; --fg: #12242d; --muted: #5a7280; --line: #d6e0e6;
+    --accent: #0b6f8f; --accent-fg: #ffffff; --chip: #e3eef3;
+    --font: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #0f1c23; --panel: #16262f; --fg: #e4eef3; --muted: #8aa3b0; --line: #26404d;
+            --accent: #4cc3e6; --accent-fg: #06222c; --chip: #1f3541; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --bg: #0f1c23; --panel: #16262f; --fg: #e4eef3; --muted: #8aa3b0; --line: #26404d;
+            --accent: #4cc3e6; --accent-fg: #06222c; --chip: #1f3541; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  .note a { color: var(--accent); }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 var(--font); }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  /* Строка поиска с кнопками закреплена вверху экрана при прокрутке */
+  :root { --gutter: 16px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; position: sticky; top: 0; z-index: 30; background: var(--bg);
+         margin: 0 calc(-1 * var(--gutter)); padding: 8px var(--gutter); box-shadow: 0 1px 0 var(--line); }
+  input[type=text] { flex: 1 1 260px; min-width: 0; padding: 10px 12px; font: inherit; color: var(--fg);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  button, select { font: inherit; }
+  input[type=text], select { font-size: 16px; } /* 16px: iOS не приближает страницу при вводе */
+  button, .tab, .chip { min-height: 40px; touch-action: manipulation; }
+  body { -webkit-text-size-adjust: 100%; }
+  button.go { padding: 10px 18px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font-weight: 600; cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible, .tab:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .opts { display: flex; gap: 14px; flex-wrap: wrap; margin: 12px 0 0; align-items: center; color: var(--muted); }
+  .opts label { display: flex; gap: 6px; align-items: center; }
+  select { padding: 6px 8px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+  .mapbox { margin: 16px 0 0; }
+  .maptools { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: var(--panel); color: var(--fg); padding: 6px 14px; cursor: pointer; min-height: 36px; }
+  .seg button[aria-pressed=true] { background: var(--accent); color: var(--accent-fg); }
+  #map { height: clamp(280px, 50vh, 460px); border-radius: 10px; overflow: hidden; background: #05090d; border: 1px solid var(--line); }
+  .msg { margin: 16px 0; padding: 10px 12px; border-radius: 8px; background: var(--chip); }
+  .msg.err { border-left: 3px solid #d9534f; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 0; }
+  .chip { padding: 6px 12px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 999px; cursor: pointer; }
+  .head { margin: 22px 0 10px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+  .head h2 { margin: 0; font-size: 20px; }
+  .head .meta { color: var(--muted); font-size: 13px; }
+  .head a { color: var(--accent); }
+  .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
+  .tab { flex: 0 0 auto; padding: 8px 12px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 8px; cursor: pointer; text-align: left; }
+  .tab small { display: block; color: var(--muted); font-size: 12px; }
+  .tab[aria-selected=true] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .tab[aria-selected=true] small { color: inherit; opacity: .85; }
+  .tablewrap { overflow-x: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  :root { --ts: 1; }  /* масштаб таблицы */
+  table { border-collapse: collapse; width: 100%; min-width: calc(640px * var(--ts)); font-size: calc(15px * var(--ts)); font-variant-numeric: tabular-nums; }
+  th, td { padding: calc(7px * var(--ts)) calc(10px * var(--ts)); text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: calc(12px * var(--ts)); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+  tr:last-child td { border-bottom: 0; }
+  td.time { font-weight: 600; text-align: left; }
+  td.w { color: #10222b; font-weight: 600; }
+  .arrow { display: inline-block; font-size: calc(16px * var(--ts)); line-height: 1; margin-right: 4px; }
+  .dim { color: var(--muted); }
+  .tzoom { display: flex; gap: 6px; align-items: center; justify-content: flex-end; margin-top: 10px; color: var(--muted); font-size: 13px; }
+  .tzoom button { min-width: 40px; padding: 0 12px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 8px; cursor: pointer; font-size: 16px; }
+  .tzoom button.fit { font-size: 13px; }
+  .tzoom .val { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px; align-items: center; color: var(--muted); font-size: 12px; }
+  .legend span.sw { padding: 2px 8px; border-radius: 4px; color: #10222b; font-weight: 600; }
+  .tools { display: flex; gap: 8px; align-items: center; }
+  .iconbtn { width: 40px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); cursor: pointer; display: inline-grid; place-items: center; }
+  .iconbtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  button.loc { padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  button.loc svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .installbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+  .installbar .hint { color: var(--muted); font-size: 13px; flex: 1 1 220px; }
+  button.inst { padding: 8px 14px; border: 1px solid var(--accent); border-radius: 8px; background: transparent; color: var(--accent); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  button.inst svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .note { margin-top: 18px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 520px) { :root { --gutter: 12px; } input[type=text] { flex-basis: 120px; } button.loc span { display: none; } button.loc { padding: 10px 12px; } .wrap { padding-left: 12px; padding-right: 12px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1 data-i18n="title"></h1>
+    <div class="tools">
+      <button type="button" class="iconbtn" id="theme" aria-label="Theme">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><g id="ic-moon"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.7 6.7 0 0 0 9.8 9.8z"/></g><g id="ic-sun" hidden><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg>
+      </button>
+      <div class="seg" id="lang" role="group" aria-label="Language / Язык">
+        <button type="button" data-l="ru" aria-pressed="false">RU</button>
+        <button type="button" data-l="en" aria-pressed="false">EN</button>
+      </div>
+    </div>
+  </div>
+  <p class="sub" data-i18n-html="sub"></p>
+  <div class="installbar" id="installbar" hidden>
+    <button type="button" class="inst" id="install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span data-i18n="install"></span></button>
+    <span class="hint" id="install-hint" aria-live="polite"></span>
+  </div>
+
+  <form id="form" autocomplete="off">
+    <input type="text" id="q" required>
+    <button class="go" type="submit" data-i18n="go"></button>
+    <button class="loc" type="button" id="locate"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg><span data-i18n="locate"></span></button>
+  </form>
+  <div class="opts">
+    <label><span data-i18n="lbl_unit"></span>
+      <select id="unit"><option value="kn" data-i18n="opt_kn"></option><option value="ms" data-i18n="opt_ms"></option><option value="kmh" data-i18n="opt_kmh"></option></select>
+    </label>
+    <label><span data-i18n="lbl_model"></span>
+      <select id="model">
+        <option value="" data-i18n="opt_auto"></option>
+        <option value="gfs_seamless">GFS</option>
+        <option value="icon_seamless">ICON</option>
+        <option value="ecmwf_ifs025">ECMWF</option>
+      </select>
+    </label>
+    <label><span data-i18n="lbl_step"></span>
+      <select id="step"><option value="3" data-i18n="opt_3h"></option><option value="1" data-i18n="opt_1h"></option></select>
+    </label>
+  </div>
+
+  <div class="mapbox" id="mapbox">
+    <div class="maptools">
+      <span data-i18n="map_hint"></span>
+      <div class="seg" id="base" role="group">
+        <button type="button" data-v="osm" aria-pressed="true" data-i18n="base_map"></button>
+        <button type="button" data-v="sat" aria-pressed="false" data-i18n="base_sat"></button>
+      </div>
+    </div>
+    <div id="map"></div>
+  </div>
+
+  <div id="status"></div>
+  <div id="choices" class="chips"></div>
+  <div id="out"></div>
+
+  <p class="note" data-i18n-html="note"></p>
+</div>
+
+<script src="https://unpkg.com/maplibre-gl@5.23.0/dist/maplibre-gl.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* ---------- Языки: RU / EN ---------- */
+const OM_LINK = '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>';
+const DEV_LINK = '<a href="mailto:serlebedev777@gmail.com">serlebedev777@gmail.com</a>';
+const T = {
+  ru: {
+    doc_title: "Прогноз ветра", title: "Прогноз ветра и погоды",
+    sub: "Введите название места или координаты (например, <b>Владивосток</b> или <b>43.1, 131.9</b>) либо нажмите на глобус.",
+    placeholder: "Название места или широта, долгота", go: "Показать",
+    lbl_unit: "Единицы ветра", opt_kn: "узлы", opt_ms: "м/с", opt_kmh: "км/ч", u_kn: "уз", u_ms: "м/с", u_kmh: "км/ч",
+    lbl_model: "Модель", opt_auto: "авто (лучшая)", model_auto: "авто", lbl_step: "Шаг", opt_3h: "3 часа", opt_1h: "1 час",
+    map_hint: "Нажмите на глобус, чтобы выбрать точку. Колесо мыши или щипок: приблизить и отдалить.",
+    base_map: "Карта", base_sat: "Спутник", base_aria: "Вид карты", map_aria: "Глобус для выбора точки", coop: "Двигайте карту двумя пальцами",
+    note: "Данные: " + OM_LINK + " (прогноз погоды и моря, модели GFS, ICON, ECMWF). Разработчик: " + DEV_LINK,
+    searching: "Ищу место…", geo_fail: "Не удалось найти место. Проверьте интернет и попробуйте ещё раз.",
+    not_found: "Такое место не найдено. Попробуйте другое название или введите координаты.", several: "Найдено несколько мест, выберите нужное:",
+    loading: "Загружаю прогноз…", fc_fail: "Не удалось получить прогноз. Проверьте интернет и попробуйте ещё раз.",
+    install: "Установить приложение",
+    hint_ios: "На iPhone: нажмите «Поделиться» внизу Safari и выберите «На экран «Домой»».",
+    hint_android: "На Android: откройте меню ⋮ в Chrome и выберите «Установить приложение» или «Добавить на главный экран».",
+    hint_other: "Откройте меню браузера и выберите «Установить» или «Добавить на главный экран».",
+    disclaimer: "Прогноз приблизительный: чем дальше день, тем он менее точен, особенно порывы.",
+    zoom_out: "Уменьшить таблицу", zoom_in: "Увеличить таблицу", zoom_fit: "По ширине", zoom_aria: "Масштаб таблицы",
+    map_point: "Точка на карте", my_pos: "Моё местоположение", gust_up: "порывы до",
+    locate: "Моё место", locating: "Определяю местоположение…", loc_denied: "Доступ к местоположению запрещён. Разрешите его в настройках браузера или введите место вручную.",
+    loc_unavail: "Не удалось определить местоположение. Введите место вручную или нажмите на глобус.", loc_timeout: "Местоположение не определилось вовремя. Попробуйте ещё раз или введите место вручную.",
+    loc_unsupported: "Этот браузер не умеет определять местоположение.", theme_to_dark: "Включить тёмную тему", theme_to_light: "Включить светлую тему",
+    th_time: "Время", th_wind: "Ветер", th_gust: "Порывы", th_dir: "Направление", th_wave: "Волна", th_temp: "Темп.", th_rain: "Осадки, мм", th_cloud: "Облака",
+    meta_tz: "часовой пояс", meta_model: "модель", legend: "Цвет по скорости в узлах:",
+    no_marine: "Для этой точки нет морского прогноза (волны), вероятно, она вдали от моря.", m: "м", s: "с", dirs: "С,СВ,В,ЮВ,Ю,ЮЗ,З,СЗ"
+  },
+  en: {
+    doc_title: "Wind forecast", title: "Wind & weather forecast",
+    sub: "Enter a place name or coordinates (for example, <b>Vladivostok</b> or <b>43.1, 131.9</b>) or tap the globe.",
+    placeholder: "Place name or latitude, longitude", go: "Show",
+    lbl_unit: "Wind units", opt_kn: "knots", opt_ms: "m/s", opt_kmh: "km/h", u_kn: "kn", u_ms: "m/s", u_kmh: "km/h",
+    lbl_model: "Model", opt_auto: "auto (best)", model_auto: "auto", lbl_step: "Step", opt_3h: "3 hours", opt_1h: "1 hour",
+    map_hint: "Click the globe to pick a point. Mouse wheel or pinch to zoom in and out.",
+    base_map: "Map", base_sat: "Satellite", base_aria: "Map type", map_aria: "Globe for picking a point", coop: "Use two fingers to move the map",
+    note: "Data: " + OM_LINK + " (weather and marine forecasts, GFS, ICON and ECMWF models). Developer: " + DEV_LINK,
+    searching: "Searching…", geo_fail: "Could not look up the place. Check your connection and try again.",
+    not_found: "Place not found. Try another name or enter coordinates.", several: "Several places found, pick one:",
+    loading: "Loading forecast…", fc_fail: "Could not load the forecast. Check your connection and try again.",
+    install: "Install app",
+    hint_ios: "On iPhone: tap Share at the bottom of Safari and choose Add to Home Screen.",
+    hint_android: "On Android: open the ⋮ menu in Chrome and choose Install app or Add to Home screen.",
+    hint_other: "Open the browser menu and choose Install or Add to Home screen.",
+    disclaimer: "Approximate forecast: the further ahead, the less accurate, especially gusts.",
+    zoom_out: "Shrink table", zoom_in: "Enlarge table", zoom_fit: "Fit width", zoom_aria: "Table size",
+    map_point: "Map point", my_pos: "My location", gust_up: "gusts up to",
+    locate: "My location", locating: "Finding your location…", loc_denied: "Location access was denied. Allow it in the browser settings or enter a place manually.",
+    loc_unavail: "Could not determine your location. Enter a place manually or tap the globe.", loc_timeout: "Your location was not found in time. Try again or enter a place manually.",
+    loc_unsupported: "This browser cannot determine your location.", theme_to_dark: "Switch to dark theme", theme_to_light: "Switch to light theme",
+    th_time: "Time", th_wind: "Wind", th_gust: "Gusts", th_dir: "Direction", th_wave: "Waves", th_temp: "Temp.", th_rain: "Rain, mm", th_cloud: "Clouds",
+    meta_tz: "time zone", meta_model: "model", legend: "Color by wind speed in knots:",
+    no_marine: "No marine forecast (waves) for this point, probably far from the sea.", m: "m", s: "s", dirs: "N,NE,E,SE,S,SW,W,NW"
+  }
+};
+let LANG = "en";
+try { LANG = localStorage.getItem("wind.lang") || ((navigator.language || "").toLowerCase().startsWith("ru") ? "ru" : "en"); } catch (e) {}
+if (!T[LANG]) LANG = "en";
+const t = k => T[LANG][k];
+const KN = { kn: 1, ms: 0.514444, kmh: 1.852 };
+const UNIT_LABEL = { get kn() { return t("u_kn"); }, get ms() { return t("u_ms"); }, get kmh() { return t("u_kmh"); } };
+// Цвет ячейки по скорости в узлах (тёмный текст читается на всех)
+const SCALE = [[0, "#e6f3fa"], [5, "#a9dcf3"], [9, "#74d6b6"], [13, "#a8e063"], [17, "#efe24f"],
+               [21, "#f6ac3a"], [26, "#ef6a3f"], [33, "#d63a67"], [40, "#a24bc0"]];
+const colorFor = kn => { let c = SCALE[0][1]; for (const [v, col] of SCALE) if (kn >= v) c = col; return c; };
+const dirName = d => t("dirs").split(",")[Math.round(((d % 360) + 360) % 360 / 45) % 8];
+
+const state = { place: null, hourly: null, marine: null, day: 0, model: "" };
+
+function parseCoords(text) {
+  const tries = [text, text.replace(/(\d),(\d)/g, "$1.$2")];
+  for (const t of tries) {
+    const m = t.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
+    if (m) {
+      const lat = parseFloat(m[1]), lon = parseFloat(m[2]);
+      if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon };
+    }
+  }
+  return null;
+}
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+function setStatus(text, isErr) {
+  $("status").innerHTML = text ? `<div class="msg${isErr ? " err" : ""}">${esc(text)}</div>` : "";
+}
+
+async function search(query) {
+  $("choices").innerHTML = ""; $("out").innerHTML = "";
+  setStatus(t("searching"));
+  try { localStorage.setItem("wind.q", query); } catch (e) {}
+  const c = parseCoords(query);
+  if (c) return choose({ name: `${c.lat.toFixed(3)}, ${c.lon.toFixed(3)}`, latitude: c.lat, longitude: c.lon, country: "" });
+  let data;
+  try {
+    data = await getJSON("https://geocoding-api.open-meteo.com/v1/search?count=6&language=" + LANG + "&format=json&name=" + encodeURIComponent(query));
+  } catch (e) { return setStatus(t("geo_fail"), true); }
+  const list = data.results || [];
+  if (!list.length) return setStatus(t("not_found"), true);
+  if (list.length === 1) return choose(list[0]);
+  setStatus(t("several"));
+  $("choices").innerHTML = list.map((p, i) =>
+    `<button type="button" class="chip" data-i="${i}">${esc(p.name)}${p.admin1 ? ", " + esc(p.admin1) : ""}${p.country ? ", " + esc(p.country) : ""}</button>`).join("");
+  $("choices").onclick = e => { const b = e.target.closest(".chip"); if (b) { $("choices").innerHTML = ""; choose(list[+b.dataset.i]); } };
+}
+
+async function choose(place, fromMap = false) {
+  state.place = place;
+  showOnMap(place.latitude, place.longitude, !fromMap);
+  state.model = $("model").value;
+  setStatus(t("loading"));
+  const lat = place.latitude, lon = place.longitude;
+  const fUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon +
+    "&hourly=temperature_2m,precipitation,cloud_cover,wind_speed_10m,wind_gusts_10m,wind_direction_10m" +
+    "&wind_speed_unit=kn&timezone=auto&forecast_days=7" + (state.model ? "&models=" + state.model : "");
+  const mUrl = "https://marine-api.open-meteo.com/v1/marine?latitude=" + lat + "&longitude=" + lon +
+    "&hourly=wave_height,wave_period,wave_direction&timezone=auto&forecast_days=7";
+  try {
+    const [f, m] = await Promise.all([getJSON(fUrl), getJSON(mUrl).catch(() => null)]);
+    state.hourly = f.hourly; state.meta = f; state.marine = m && m.hourly ? m.hourly : null; state.day = 0;
+  } catch (e) { return setStatus(t("fc_fail"), true); }
+  setStatus("");
+  render();
+}
+
+/* ---------- Масштаб таблицы ---------- */
+const ZSTEPS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5];
+let TS = 1;
+function setScale(v, save = true) {
+  TS = Math.round(v * 100) / 100;
+  document.documentElement.style.setProperty("--ts", TS);
+  const el = $("tz-val"); if (el) el.textContent = Math.round(TS * 100) + "%";
+  if (save) { try { localStorage.setItem("wind.ts", String(TS)); } catch (e) {} }
+}
+function fitTable(floor = 0.5) {
+  const wrap = document.querySelector(".tablewrap"), tb = document.querySelector("table");
+  if (!wrap || !tb) return;
+  setScale(1, false);
+  const natural = tb.scrollWidth, avail = wrap.clientWidth;
+  setScale(Math.max(floor, Math.min(1, Math.floor(avail / natural * 97) / 100)));
+}
+try { const v = parseFloat(localStorage.getItem("wind.ts")); if (v >= 0.5 && v <= 1.5) setScale(v, false); else state.autoFit = innerWidth < 520; } catch (e) { state.autoFit = innerWidth < 520; }
+
+function days() {
+  const map = new Map();
+  state.hourly.time.forEach((t, i) => { const d = t.slice(0, 10); if (!map.has(d)) map.set(d, []); map.get(d).push(i); });
+  return [...map.entries()];
+}
+
+function render() {
+  const unit = $("unit").value, k = KN[unit], step = +$("step").value;
+  const H = state.hourly, M = state.marine, p = state.place;
+  const ds = days();
+  if (state.day >= ds.length) state.day = 0;
+  const num = (v, d = 0) => (v == null || Number.isNaN(v)) ? "–" : (+v).toFixed(d);
+
+  const tabs = ds.map(([date, idx], n) => {
+    const maxG = Math.max(...idx.map(i => H.wind_gusts_10m[i] ?? 0));
+    const label = new Date(date + "T12:00").toLocaleDateString(LANG === "ru" ? "ru-RU" : "en-US", { weekday: "short", day: "numeric", month: "short" });
+    return `<button type="button" class="tab" role="tab" aria-selected="${n === state.day}" data-n="${n}">${esc(label)}<small>${t("gust_up")} ${num(maxG * k, unit === "ms" ? 1 : 0)} ${UNIT_LABEL[unit]}</small></button>`;
+  }).join("");
+
+  const idxs = ds[state.day][1].filter(i => +H.time[i].slice(11, 13) % step === 0);
+  const rows = idxs.map(i => {
+    const ws = H.wind_speed_10m[i], g = H.wind_gusts_10m[i], dir = H.wind_direction_10m[i];
+    const mi = M ? M.time.indexOf(H.time[i]) : -1;
+    const wh = mi >= 0 ? M.wave_height[mi] : null, wp = mi >= 0 ? M.wave_period[mi] : null;
+    const dec = unit === "ms" ? 1 : 0;
+    return `<tr>
+      <td class="time">${H.time[i].slice(11, 16)}</td>
+      <td class="w" style="background:${colorFor(ws)}"><span class="arrow" style="transform:rotate(${(dir + 180) % 360}deg)">↑</span>${num(ws * k, dec)}</td>
+      <td class="w" style="background:${colorFor(g)}">${num(g * k, dec)}</td>
+      <td>${dir == null ? "–" : dirName(dir) + ' <span class="dim">' + Math.round(dir) + "°</span>"}</td>
+      <td>${wh == null ? '<span class="dim">–</span>' : num(wh, 1) + ' ' + t("m") + ' <span class="dim">' + (wp == null ? "" : num(wp, 0) + " " + t("s")) + "</span>"}</td>
+      <td>${num(H.temperature_2m[i])}°</td>
+      <td>${H.precipitation[i] > 0 ? num(H.precipitation[i], 1) : '<span class="dim">0</span>'}</td>
+      <td>${num(H.cloud_cover[i])}%</td></tr>`;
+  }).join("");
+
+  const modelName = { "": t("model_auto"), gfs_seamless: "GFS", icon_seamless: "ICON", ecmwf_ifs025: "ECMWF" }[state.model];
+  const title = esc(p.nameKey ? t(p.nameKey) : p.name) + (p.admin1 ? ", " + esc(p.admin1) : "") + (p.country ? ", " + esc(p.country) : "");
+  const legend = SCALE.map(([v, c], i) => `<span class="sw" style="background:${c}">${SCALE[i + 1] ? (v === 0 ? "<" + SCALE[1][0] : v + "–" + (SCALE[i + 1][0] - 1)) : v + "+"}</span>`).join("");
+
+  $("out").innerHTML = `
+    <div class="head"><h2>${title}</h2>
+      <div class="meta">${(+p.latitude).toFixed(3)}°, ${(+p.longitude).toFixed(3)}° · ${t("meta_tz")}: ${esc(state.meta.timezone_abbreviation || state.meta.timezone || "")} · ${t("meta_model")}: ${modelName}</div></div>
+    <div class="tabs" role="tablist">${tabs}</div>
+    <div class="tzoom" role="group" aria-label="${t("zoom_aria")}">
+      <button type="button" data-z="-1" aria-label="${t("zoom_out")}" title="${t("zoom_out")}">−</button>
+      <span class="val" id="tz-val">${Math.round(TS * 100)}%</span>
+      <button type="button" data-z="1" aria-label="${t("zoom_in")}" title="${t("zoom_in")}">+</button>
+      <button type="button" class="fit" data-z="fit">${t("zoom_fit")}</button>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th style="text-align:left">${t("th_time")}</th><th>${t("th_wind")}, ${UNIT_LABEL[unit]}</th><th>${t("th_gust")}, ${UNIT_LABEL[unit]}</th><th>${t("th_dir")}</th><th>${t("th_wave")}</th><th>${t("th_temp")}</th><th>${t("th_rain")}</th><th>${t("th_cloud")}</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div class="legend">${t("legend")} ${legend}</div>
+    <p class="note" style="margin-top:10px">${t("disclaimer")}</p>
+    ${M ? "" : '<p class="note">' + t("no_marine") + '</p>'}`;
+  $("out").onclick = e => {
+    const tab = e.target.closest(".tab"); if (tab) { state.day = +tab.dataset.n; render(); return; }
+    const z = e.target.closest("[data-z]"); if (!z) return;
+    if (z.dataset.z === "fit") fitTable(0.5);
+    else { const i = ZSTEPS.findIndex(v => v >= TS - 0.001); const n = Math.min(ZSTEPS.length - 1, Math.max(0, (i < 0 ? ZSTEPS.length - 1 : i) + +z.dataset.z)); setScale(ZSTEPS[n]); }
+  };
+  if (state.autoFit) { state.autoFit = false; fitTable(0.7); }  // на телефоне по умолчанию не мельче 70%, чтобы читалось
+}
+
+/* ---------- Глобус (MapLibre GL): клик по карте задаёт точку запроса ---------- */
+let map = null, marker = null;
+function pickPoint(lat, lon) {
+  $("q").value = lat.toFixed(3) + ", " + lon.toFixed(3);
+  $("choices").innerHTML = "";
+  choose({ nameKey: "map_point", latitude: lat, longitude: lon, country: "" }, true);
+}
+function showOnMap(lat, lon, fly) {
+  if (!map) return;
+  if (!marker) marker = new maplibregl.Marker({ color: "#e0483a" });
+  marker.setLngLat([lon, lat]).addTo(map);
+  if (fly) map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 7), essential: true });
+}
+function initMap() {
+  if (typeof maplibregl === "undefined") { $("mapbox").hidden = true; return; }  // нет интернета или библиотека не загрузилась
+  try {
+    const coarse = window.matchMedia && matchMedia("(pointer: coarse)").matches;
+    map = new maplibregl.Map({
+      container: "map",
+      center: [60, 35], zoom: 1.3,
+      dragRotate: false, doubleClickZoom: false, pitchWithRotate: false,
+      cooperativeGestures: coarse,   // на телефоне карта двигается двумя пальцами, чтобы страница прокручивалась
+      locale: { "CooperativeGesturesHandler.MobileHelpText": t("coop") },
+      style: {
+        version: 8,
+        projection: { type: "globe" },
+        sources: {
+          // Все слои с одного сервера Esri: он у вас уже работает (спутник), а CARTO и OpenStreetMap для файла и вашего региона блокируют или просят ключ
+          osm: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 19, attribution: "Esri, HERE, Garmin, © OpenStreetMap" },
+          lbl: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 13, attribution: "Esri" },
+          sat: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 18, attribution: "Esri, Maxar, Earthstar Geographics" }
+        },
+        layers: [
+          { id: "bg", type: "background", paint: { "background-color": "#0e2230" } },
+          { id: "osm", type: "raster", source: "osm" },
+          { id: "sat", type: "raster", source: "sat", layout: { visibility: "none" } },
+          { id: "lbl", type: "raster", source: "lbl", layout: { visibility: "none" } }  // подписи поверх спутника
+        ]
+      }
+    });
+    map.touchZoomRotate.disableRotation();
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+    if (maplibregl.GlobeControl) map.addControl(new maplibregl.GlobeControl(), "top-right");
+    map.on("style.load", () => { try { map.setProjection({ type: "globe" }); } catch (e) {} });
+    map.on("click", e => { const ll = e.lngLat.wrap(); pickPoint(ll.lat, ll.lng); });
+    $("base").addEventListener("click", e => {
+      const b = e.target.closest("button"); if (!b) return;
+      for (const x of $("base").querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+      map.setLayoutProperty("osm", "visibility", b.dataset.v === "osm" ? "visible" : "none");
+      map.setLayoutProperty("sat", "visibility", b.dataset.v === "sat" ? "visible" : "none");
+      map.setLayoutProperty("lbl", "visibility", b.dataset.v === "sat" ? "visible" : "none");
+    });
+  } catch (e) { console.error(e); map = null; $("mapbox").hidden = true; }
+}
+function locate() {
+  if (!navigator.geolocation) return setStatus(t("loc_unsupported"), true);
+  setStatus(t("locating"));
+  navigator.geolocation.getCurrentPosition(pos => {
+    const lat = pos.coords.latitude, lon = pos.coords.longitude;
+    $("q").value = lat.toFixed(3) + ", " + lon.toFixed(3);
+    $("choices").innerHTML = "";
+    choose({ nameKey: "my_pos", latitude: lat, longitude: lon, country: "" });
+  }, err => {
+    setStatus(t(err.code === 1 ? "loc_denied" : err.code === 3 ? "loc_timeout" : "loc_unavail"), true);
+  }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+}
+$("locate").addEventListener("click", locate);
+
+function effectiveTheme() {
+  return document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+}
+function syncThemeButton() {
+  const dark = effectiveTheme() === "dark";
+  $("ic-moon").toggleAttribute("hidden", dark); $("ic-sun").toggleAttribute("hidden", !dark);   // показываем то, на что переключит нажатие
+  const label = t(dark ? "theme_to_light" : "theme_to_dark");
+  $("theme").setAttribute("aria-label", label); $("theme").title = label;
+}
+try { const th = localStorage.getItem("wind.theme"); if (th === "dark" || th === "light") document.documentElement.dataset.theme = th; } catch (e) {}
+$("theme").addEventListener("click", () => {
+  const next = effectiveTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("wind.theme", next); } catch (e) {}
+  syncThemeButton();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncThemeButton);
+
+/* ---------- Установка как приложения (ярлык на экране) ---------- */
+let deferredInstall = null, hintKey = null;
+const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const canInstallHere = () => location.protocol === "https:" || location.hostname === "localhost";
+function updateInstallUI() { $("installbar").hidden = !(canInstallHere() && !isStandalone()); }
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferredInstall = e; updateInstallUI(); });
+window.addEventListener("appinstalled", () => { deferredInstall = null; $("installbar").hidden = true; });
+$("install").addEventListener("click", async () => {
+  if (deferredInstall) {                       // Chrome и Edge: системное окно установки
+    const ev = deferredInstall; deferredInstall = null;
+    try { ev.prompt(); await ev.userChoice; } catch (e) {}
+    return;
+  }
+  hintKey = isIOS() ? "hint_ios" : /android/i.test(navigator.userAgent) ? "hint_android" : "hint_other";
+  $("install-hint").textContent = t(hintKey);
+});
+updateInstallUI();
+if ("serviceWorker" in navigator && canInstallHere()) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+function applyLang() {
+  document.documentElement.lang = LANG; document.title = t("doc_title");
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-html]")) el.innerHTML = t(el.dataset.i18nHtml);
+  $("q").placeholder = t("placeholder"); $("locate").setAttribute("aria-label", t("locate")); $("locate").title = t("locate");
+  $("base").setAttribute("aria-label", t("base_aria")); $("map").setAttribute("aria-label", t("map_aria"));
+  for (const b of $("lang").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.l === LANG));
+  syncThemeButton();
+  if (hintKey) $("install-hint").textContent = t(hintKey);
+  if (state.place && state.hourly) render();
+}
+$("lang").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || b.dataset.l === LANG) return;
+  LANG = b.dataset.l;
+  try { localStorage.setItem("wind.lang", LANG); } catch (err) {}
+  applyLang();
+});
+applyLang();
+initMap();
+
+$("form").addEventListener("submit", e => { e.preventDefault(); search($("q").value.trim()); });
+["unit", "model", "step"].forEach(id => $(id).addEventListener("change", () => {
+  try { localStorage.setItem("wind." + id, $(id).value); } catch (e) {}
+  if (!state.place) return;
+  id === "model" ? choose(state.place, true) : render();
+}));
+try {
+  for (const id of ["unit", "model", "step"]) { const v = localStorage.getItem("wind." + id); if (v != null) $(id).value = v; }
+  const q = localStorage.getItem("wind.q"); if (q) $("q").value = q;
+} catch (e) {}
+</script>
+</body>
+</html>
